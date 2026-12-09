@@ -1,3 +1,7 @@
+import builtins
+
+import pytest
+
 from app.domain_models import SanitizedInputEnvelope, SanitizedSegment, StageStatus
 from app.requirement_agent_provider import (
     RequirementAgentProvider,
@@ -66,12 +70,38 @@ TEST_ENVELOPE = SanitizedInputEnvelope(
 )
 
 
+@pytest.mark.parametrize(
+    "authorization",
+    [{}, {"allow_experimental_gemini": False}, {"allow_experimental_gemini": "true"},
+     {"allow_experimental_gemini": 1}],
+    ids=["omitted", "false", "truthy-string", "truthy-int"],
+)
+def test_direct_sdk_adapter_requires_explicit_opt_in(monkeypatch, authorization):
+    original_import = builtins.__import__
+
+    def fail_on_sdk_import(name, *args, **kwargs):
+        if name == "google" or name.startswith("google."):
+            pytest.fail("Unauthorized adapter reached SDK import")
+        return original_import(name, *args, **kwargs)
+
+    class UnusableClient:
+        @property
+        def models(self):
+            pytest.fail("Unauthorized adapter reached an injected client")
+
+    monkeypatch.setattr(builtins, "__import__", fail_on_sdk_import)
+    for client in (None, UnusableClient()):
+        adapter = GeminiSdkClientAdapter(api_key="test-key", client=client, **authorization)
+        with pytest.raises(PermissionError, match="requires explicit opt-in"):
+            adapter.generate_content("test-model", "test-prompt")
+
+
 def test_sdk_adapter_calls_client_with_correct_parameters():
     mock_models = MockSdkModels(response_text="mock draft output")
     mock_client = MockSdkClient(models=mock_models)
 
     # Inject mock client directly into adapter
-    adapter = GeminiSdkClientAdapter(client=mock_client)
+    adapter = GeminiSdkClientAdapter(client=mock_client, allow_experimental_gemini=True)
     response = adapter.generate_content("test-model-1.5", "test-prompt")
 
     assert response.text == "mock draft output"
@@ -83,7 +113,7 @@ def test_sdk_adapter_integration_timeout_wrapped_safely():
     mock_models = MockSdkModels(raises_exc=TimeoutError("Request Timed Out"))
     mock_client = MockSdkClient(models=mock_models)
 
-    adapter = GeminiSdkClientAdapter(client=mock_client)
+    adapter = GeminiSdkClientAdapter(client=mock_client, allow_experimental_gemini=True)
     provider = GeminiRequirementAgentProvider(client=adapter)
     wrapper = PromptProviderAdapter(provider)
 
@@ -101,7 +131,7 @@ def test_sdk_adapter_integration_auth_error_wrapped_safely():
     mock_models = MockSdkModels(raises_exc=RuntimeError("Billing not enabled"))
     mock_client = MockSdkClient(models=mock_models)
 
-    adapter = GeminiSdkClientAdapter(client=mock_client)
+    adapter = GeminiSdkClientAdapter(client=mock_client, allow_experimental_gemini=True)
     provider = GeminiRequirementAgentProvider(client=adapter)
     wrapper = PromptProviderAdapter(provider)
 
@@ -119,7 +149,7 @@ def test_sdk_adapter_integration_missing_text_wrapped_safely():
     mock_models = MockSdkModels(has_text=False)
     mock_client = MockSdkClient(models=mock_models)
 
-    adapter = GeminiSdkClientAdapter(client=mock_client)
+    adapter = GeminiSdkClientAdapter(client=mock_client, allow_experimental_gemini=True)
     provider = GeminiRequirementAgentProvider(client=adapter)
     wrapper = PromptProviderAdapter(provider)
 
@@ -137,7 +167,7 @@ def test_sdk_adapter_integration_non_string_wrapped_safely():
     mock_models = MockSdkModels(response_text={"not": "a string"})
     mock_client = MockSdkClient(models=mock_models)
 
-    adapter = GeminiSdkClientAdapter(client=mock_client)
+    adapter = GeminiSdkClientAdapter(client=mock_client, allow_experimental_gemini=True)
     provider = GeminiRequirementAgentProvider(client=adapter)
     wrapper = PromptProviderAdapter(provider)
 

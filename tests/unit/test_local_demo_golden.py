@@ -37,8 +37,7 @@ def test_local_demo_golden_success(monkeypatch):
     assert "Assumptions" not in markdown
 
 
-def test_local_demo_golden_no_leak(monkeypatch):
-    # In mock mode, raw input is ignored and static mock data is returned
+def test_local_demo_mock_output_is_independent_of_supplied_input(monkeypatch):
     monkeypatch.setattr(sys, "argv", ["app/local_demo.py", "--mock"])
     raw_secret_value = "supersecretpass123"
     raw_secret_expr = "password='supersecretpass123'"
@@ -46,7 +45,7 @@ def test_local_demo_golden_no_leak(monkeypatch):
 
     markdown = run_local_demo(raw_input)
 
-    # Assert status is SUCCESS and no secrets/passwords exist in the static output
+    assert markdown == run_local_demo("")
     assert "Stage Status: SUCCESS" in markdown
     assert raw_secret_value not in markdown
     assert raw_secret_expr not in markdown

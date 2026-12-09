@@ -1,11 +1,16 @@
 class GeminiSdkClientAdapter:
     """Adapter wrapping the Google GenAI SDK client to expose a standard text generation contract."""
 
-    def __init__(self, api_key: str = None, client = None):
+    def __init__(
+        self, api_key: str | None = None, client=None, *, allow_experimental_gemini: bool = False
+    ):
         self._api_key = api_key
         self._client = client
+        self._allow_experimental_gemini = allow_experimental_gemini
 
     def _get_client(self):
+        if self._allow_experimental_gemini is not True:
+            raise PermissionError("Experimental Gemini execution requires explicit opt-in.")
         if self._client is None:
             # Lazy import inside method call to maintain import isolation
             from google import genai

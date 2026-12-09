@@ -1,6 +1,6 @@
 # Data Contract Boundaries
 
-Status: trust boundaries, minimal provenance, and narrow-MVP entity contracts approved.
+These are the approved target trust boundaries and narrow-MVP entity contracts. The implemented prototype validates typed structure and internal dependencies. Actual source-segment membership and VERBATIM matching remain target requirements. See [release status](release_status.md) and [implemented safety boundaries](safety_boundaries.md).
 
 ## Contract Types
 
@@ -88,7 +88,7 @@ Committed Stage Outputs
   -> Deterministic Markdown
 ```
 
-Invalid candidates and raw validator messages never enter logs, traces, safe errors, or rendered output.
+The target workflow must exclude invalid candidates and raw validator messages from logs, traces, safe errors, and rendered output.
 
 ## Deterministic Enrichment
 

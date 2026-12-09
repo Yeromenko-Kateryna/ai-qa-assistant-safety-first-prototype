@@ -1,25 +1,19 @@
 # Safety Boundaries and Invariants
 
-This document details the architectural safety design and data leak-prevention rules of the AI QA Assistant.
+These controls apply to specific prototype routes. The multi-agent workflow and its shared safety gates are target architecture.
 
-## Core Design Principles
+## Implemented Routes
 
-1. **Strict Output Redaction**:
-   The system implements a zero-trust presentation layer. Under no circumstances should internal metadata or diagnostic telemetry be exposed to the user.
-2. **Safe Renderer Boundary**:
-   User-facing reports are rendered exclusively through the safe renderer. It receives a validated internal data model and generates sanitized markdown text.
-3. **No Silent Fallbacks**:
-   To prevent deceptive UX behavior, the system must never silently switch from a failing live execution path to mock data. If a future real-mode execution path is implemented and fails or lacks authorization, the process must terminate immediately with a clean, generic failure notice.
+- **Mock CLI** builds a report from committed synthetic data. The renderer omits structured IDs, provenance, rationales, and diagnostics. The CLI checks the final Markdown for a byte limit and selected secret, traceback, and internal metadata patterns.
+- **Text stub** applies length checks, redacts matching secret-like expressions, and flags recognized URL and instruction patterns. It constructs a typed result from sanitized text. English is the intended input language.
+- **Fake-provider route** uses an injected fake to exercise prompt construction, draft parsing, selected secret-pattern checks, and structural and internal-reference validation.
+- **Experimental one-shot** uses a built-in synthetic fixture. The CLI and callable runner require explicit opt-in before SDK readiness or construction. The SDK adapter also checks authorization before accessing a client. Configuration variables supply settings. Failed validation can report structural metadata, including declared schema paths with bounded indices and placeholders for unknown components.
 
-## Architectural Boundaries
+The mock CLI requires no provider or SDK client. The experimental one-shot returns its own status and does not fall back to mock output. The readiness smoke helper checks key presence and SDK import availability without constructing a client or sending a request.
 
-- **Input Safety Gate**: Processes raw input at the pre-provider boundary. Only sanitized input may enter provider calls, application state, logs, or traces in the target workflow.
-- **Output Safety Gate**: Screens final rendered markdown to ensure no secrets, passwords, or raw object strings are present.
-- **Import Isolation**: Modules like `app/local_demo.py` and `app/renderer.py` do not load Gemini SDK modules, cloud trace adapters, or live provider classes at module import time, preserving offline environment safety.
+## Limits
 
-## Blocked Scopes and Deferred Features
-
-- **Gemini Live CLI**: Real-mode Gemini invocation remains disabled.
-- **Live Orchestration**: Multi-agent orchestration is a target capability and is not integrated into the supported local execution path.
-- **Optional Arrays**: Support for Business Rules, Ambiguities, Missing Information, and Assumptions is deferred; the current mock demo and safe rendering path do not surface these arrays.
-- **Payload Telemetry**: Prompt text, draft responses, raw model payloads, and raw exception logs are completely excluded from user-facing buffers.
+- Pattern checks cover selected forms of sensitive text. The prototype has no language detector or general prompt-injection guarantee.
+- Provenance and reference checks cover typed structure and internal dependencies. Validation against actual source segments and VERBATIM text remains deferred.
+- The mock CLI composes the renderer and Markdown checks. A mandatory presentation gate across all output routes remains a target requirement.
+- The mock report shows Summary, Requirements, and Acceptance Criteria. Other typed arrays are outside that presentation scope.

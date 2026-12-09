@@ -1,12 +1,15 @@
-import re
 import json
-from pydantic import ValidationError
+import re
+from typing import get_args, get_origin
+
+from pydantic import BaseModel, ValidationError
 from app.domain_models import RequirementAnalysis
 
 SECRET_ASSIGNMENT_PATTERN = re.compile(
     r"(?i)['\"]?\b(api[_-]?key|password|secret|token)\b['\"]?\s*[:=]\s*['\"]?[A-Za-z0-9_-]{6,}['\"]?"
 )
 BEARER_PATTERN = re.compile(r"(?i)\bbearer\s+[A-Za-z0-9_.-]{12,}\b")
+UNKNOWN_PATH_COMPONENT = "<unknown>"
 
 
 class AgentDraftDiagnosticSummary:
@@ -30,17 +33,42 @@ class AgentDraftDiagnosticSummary:
         self.payload_values_printed: bool = False
 
 
-def format_loc(loc) -> str:
-    """Formats a Pydantic loc tuple as a safe field path."""
+def format_loc(loc: tuple[object, ...]) -> str:
+    """Render only location components recognized at their schema positions."""
+    annotation = RequirementAnalysis
+    max_length = None
     path = ""
     for part in loc:
-        if isinstance(part, int):
+        if (
+            get_origin(annotation) is list
+            and type(part) is int
+            and max_length is not None
+            and 0 <= part < max_length
+        ):
             path += f"[{part}]"
-        else:
-            if path:
-                path += f".{part}"
-            else:
-                path = str(part)
+            annotation = get_args(annotation)[0]
+            max_length = None
+            continue
+
+        if (
+            isinstance(annotation, type)
+            and issubclass(annotation, BaseModel)
+            and type(part) is str
+        ):
+            field = annotation.model_fields.get(part)
+            if field is not None:
+                # Emit the declared name, and use the schema's list limit for its next index.
+                path += f".{part}" if path else part
+                annotation = field.annotation
+                max_length = next(
+                    (limit.max_length for limit in field.metadata if hasattr(limit, "max_length")),
+                    None,
+                )
+                continue
+
+        path += f".{UNKNOWN_PATH_COMPONENT}" if path else UNKNOWN_PATH_COMPONENT
+        annotation = None
+        max_length = None
     return path
 
 
@@ -108,7 +136,7 @@ def diagnose_agent_draft(draft_text: str) -> AgentDraftDiagnosticSummary:
         is_provenance = False
         categories = []
         counts = {}
-        for err in e.errors():
+        for err in e.errors(include_input=False, include_context=False, include_url=False):
             loc = err.get("loc", ())
             path_str = format_loc(loc)
             if path_str:
@@ -149,11 +177,12 @@ def diagnose_agent_draft(draft_text: str) -> AgentDraftDiagnosticSummary:
             categories.append(category)
             counts[category] = counts.get(category, 0) + 1
 
-            if "provenance" in loc:
+            path_fields = path_str.split(".")
+            if "provenance" in path_fields and UNKNOWN_PATH_COMPONENT not in path_fields:
                 is_provenance = True
-                if "origin" in loc:
+                if "origin" in path_fields:
                     summary.provenance_rule_failed = "PROVENANCE_ORIGIN_INVALID"
-                elif "transformation" in loc:
+                elif "transformation" in path_fields:
                     summary.provenance_rule_failed = "PROVENANCE_TRANSFORMATION_INVALID"
                 else:
                     summary.provenance_rule_failed = "PROVENANCE_INVARIANT_VIOLATED"

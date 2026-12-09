@@ -6,15 +6,15 @@ This document outlines the current project status, demonstrated capabilities, va
 
 - **Status**: R&D mock MVP demo candidate.
 - **Production Readiness**: Not production-ready.
-- **Gemini Integration**: Live Gemini execution in the CLI is disabled.
-- **Experimental Boundary**: One-shot Gemini execution code exists for the Requirement Agent boundary, but it is outside the supported CLI/demo path and no committed live-run evidence is included.
+- **Supported CLI** uses committed synthetic data and runs offline.
+- **Experimental boundary** uses a built-in synthetic fixture and requires explicit opt-in at the one-shot runner and SDK adapter. Live-run evidence and a live execution guide are outside the supported demo scope.
 - **Multi-Agent Orchestration**: Live orchestration remains deferred; the generated scaffold was removed because it was not project behavior.
 
 ## Demonstrable Capabilities
 
 The current release allows users to execute a mock demonstration of the target UX:
 - Formatting synthetic, schema-valid requirement reports.
-- Enforcing safe rendering boundaries (redacting IDs, provenance, and rationales).
+- Omitting structured IDs, provenance, and rationales from mock Markdown and screening that output with bounded pattern checks.
 - Testing CLI entrypoint import isolation.
 
 ## Evidence Status

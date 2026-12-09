@@ -1,6 +1,6 @@
 # AI QA Assistant — Safety-First Requirements Analysis Prototype
 
-This repository contains a safety-first AI-assisted QA prototype for transforming unstructured English product requirements into structured requirement-analysis drafts.
+This repository contains a Python QA prototype for exploring structured requirements analysis and validation. The supported offline demo presents a committed synthetic report.
 
 The project demonstrates practical QA + AI Quality skills: deterministic validation, typed data contracts, provenance-aware requirement modelling, input and output safety controls, safe failure handling, provider/SDK boundaries, experimental one-shot Gemini integration, automated testing, and evidence-bounded technical documentation.
 
@@ -48,11 +48,11 @@ See [Target Architecture](docs/ARCHITECTURE.md) and [MVP Scope](docs/MVP_SCOPE.m
 - Converts requirement-analysis data into typed Pydantic domain models
 - Distinguishes extracted, inferred, proposed, assumed, and missing information through explicit data contracts
 - Performs deterministic structural and referential validation
-- Applies input-safety checks for language, size, secret-like values, URLs, and suspicious instruction patterns
+- Enforces input size limits, redacts matching secret-like expressions, and flags recognized URL and instruction patterns on routes that use the text sanitizer
 - Treats requirement text as untrusted data rather than executable instructions
-- Rejects malformed or unsafe candidate drafts before canonical output is produced
-- Applies output-safety checks before presentation
-- Uses a deterministic Markdown renderer that hides internal IDs, provenance mappings, rationales, raw payloads, and diagnostics
+- Rejects malformed, schema-invalid, and certain secret-pattern-matching drafts on the provider routes
+- Checks the mock CLI's rendered Markdown against specific patterns and a byte limit
+- Renders selected report fields as deterministic Markdown and omits structured IDs, provenance, rationales, and diagnostics from that report
 - Uses lazy SDK imports to preserve import isolation
 - Implements provider and SDK-adapter boundaries for Gemini interaction
 - Includes experimental one-shot Requirement Agent execution code tested with fakes
@@ -77,9 +77,8 @@ The project focuses on quality controls around an AI-assisted QA workflow rather
 ### Safety Boundaries
 
 - Input sanitization before provider-facing processing
-- Suspicious instruction and prompt-injection-like pattern handling
-- Secret-like value detection
-- URL and unsupported-language checks
+- Heuristic flags for URLs and selected instruction patterns
+- Pattern-based redaction and draft checks for selected secret-like expressions
 - Safe handling of provider and adapter failures
 - Prevention of unvalidated model-derived content from becoming canonical output
 - Deterministic user-facing rendering
@@ -101,15 +100,7 @@ Detailed safety rationale is available in [Safety Boundaries](docs/safety_bounda
 
 The current deterministic unit suite covers domain contracts, IDs, provenance, validation, pipeline-stage behaviour, input and output safety, safe rendering, provider failures, adapter behaviour, diagnostics, and malformed model drafts.
 
-### Coverage Summary
-
-```text
-174 automated tests
-174 passed
-0 failed
-```
-
-The final local run completed successfully with one `PytestCacheWarning` caused by a local Windows permission issue for `.pytest_cache`; it did not affect test execution.
+At baseline `879eae5e1b65fb7ff4c26251920b7298ad9e6d9f`, 174 of 174 collected tests passed on 26 November 2026 in a bounded offline audit launcher. The synthetic mock CLI also passed in that environment.
 
 These tests verify deterministic code behaviour. They are **not** evidence of semantic LLM quality or completed live Gemini evaluation.
 
@@ -121,13 +112,12 @@ The planned nondeterministic evaluation strategy is documented in [Evaluation Pl
 
 The project uses explicit trust boundaries around both input and generated content.
 
-- Raw input is processed at the pre-provider safety boundary.
-- Only sanitized input is intended to enter provider calls, application state, logs, or traces.
-- Requirements are handled as data, not as trusted instructions.
-- Model candidate output must satisfy deterministic contracts before it can become committed output.
-- User-facing Markdown is generated from validated data rather than directly from raw model output.
-- Internal IDs, provenance mappings, rationales, raw JSON, and diagnostics are excluded from the rendered report.
-- The mock demo never silently falls back to live execution.
+- **Mock CLI** uses committed synthetic report data, omits selected internal fields, and checks its final Markdown for specific patterns and a byte limit.
+- **Text stub** applies deterministic sanitization and returns a typed result built from the sanitized text.
+- **Fake-provider route** exercises prompt construction, draft parsing, and structural and internal-reference checks with an injected fake.
+- **Experimental one-shot** uses a built-in synthetic text fixture and reports aggregate counts and bounded diagnostics.
+
+English is the intended input language. The sanitizer uses size checks, pattern redaction, and signals. Language detection, source grounding, and comprehensive Markdown safety are outside the demonstrated scope.
 
 ---
 
@@ -137,11 +127,12 @@ The repository includes an experimental one-shot execution path for the Requirem
 
 The path:
 
-- checks `GEMINI_API_KEY` and `GEMINI_MODEL_NAME`;
+- requires the explicit `--allow-experimental-gemini` CLI flag before SDK readiness or construction, and an explicit authorization argument at direct SDK adapter entry;
+- treats `GEMINI_API_KEY` and `GEMINI_MODEL_NAME` as configuration;
 - lazily creates the Google GenAI SDK client;
 - calls the Gemini provider boundary;
-- passes the generated draft through deterministic validation and safety handling;
-- exposes only safe aggregate execution metadata.
+- checks the draft for selected secret patterns and validates its structure and internal references;
+- reports execution status, aggregate counts, and bounded schema or rule diagnostics.
 
 This code demonstrates the integration boundary, but it is **not** presented as the supported portfolio demo and no reproducible live-run result is committed.
 
@@ -157,10 +148,10 @@ The following remain outside the demonstrated release scope:
 
 ## Controlled Demo
 
-Run the supported offline mock demo:
+From the repository root, use a Python environment with the project dependencies already available.
 
 ```bash
-uv run python -m app.local_demo --mock
+python -m app.local_demo --mock
 ```
 
 The demo:
@@ -169,7 +160,7 @@ The demo:
 - accepts no arbitrary requirement input;
 - requires no Gemini API key;
 - makes no Gemini API call;
-- renders the same safe Markdown format used by the deterministic presentation layer;
+- renders selected report fields and runs bounded Markdown checks;
 - clearly labels the result as `[DEMO / MOCK OUTPUT]`.
 
 See [Demo Guide](docs/demo.md) and [Demo Checklist](docs/demo_checklist.md).
@@ -190,11 +181,7 @@ Collect the available tests without executing them:
 uv run pytest --collect-only -q
 ```
 
-Run the supported mock demonstration:
-
-```bash
-uv run python -m app.local_demo --mock
-```
+For the offline presentation, use the [controlled demo](#controlled-demo).
 
 ---
 
@@ -278,11 +265,9 @@ Portfolio-ready R&D prototype.
 
 The current repository includes:
 
-- 174 deterministic automated tests
-- 174 passing tests in the final local run
 - deterministic requirement-analysis contracts and validation
-- input and output safety boundaries
-- safe Markdown rendering
+- pattern-based input and draft checks
+- deterministic mock Markdown rendering and bounded output checks
 - provider and Google GenAI SDK adapter boundaries
 - experimental one-shot Requirement Agent execution code
 - supported offline synthetic mock demo

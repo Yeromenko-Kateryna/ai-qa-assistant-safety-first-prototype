@@ -20,16 +20,16 @@ The presenter must explicitly state the following caveats to the audience before
 - The demo does not process arbitrary or custom user requirements.
 - The demo does not require API keys or GCP credentials.
 - The demo is not production-ready or customer-data ready.
-- The demo is intended solely to demonstrate safe output formatting, layout structure, and safety redaction boundaries.
+- The demo shows the synthetic report layout, selected field omissions, and checks for specific patterns in the final Markdown.
 
 ---
 
 ## 2. Allowed Execution Command
 
-Run only this command to execute the mock demo:
+From the repository root, use a Python environment with the project dependencies already available.
 
 ```bash
-uv run python -m app.local_demo --mock
+python -m app.local_demo --mock
 ```
 
 ### Constraints:
@@ -44,8 +44,8 @@ uv run python -m app.local_demo --mock
 
 ### What the Presenter MAY Say:
 - "This demonstrates the mock UX shell for the requirements analysis stage."
-- "This shows the safe renderer output format, presenting the Summary, Requirements, and Acceptance Criteria sections."
-- "All internal IDs, provenance mappings, source segment lists, derived relations, rationales, raw JSON, and diagnostics are hidden by the renderer."
+- "This shows the Summary, Requirements, and Acceptance Criteria sections for a committed synthetic report."
+- "The mock report displays selected fields and omits the structured IDs, provenance, and rationales."
 - "This is an R&D prototype with a controlled mock demo."
 - "The repository contains deterministic source code and unit tests for the implemented core; no reproducible historical live-gate artifacts are included."
 
@@ -67,7 +67,7 @@ uv run python -m app.local_demo --mock
 Verify the following output structure manually after running the demo:
 - **Visibly Present**:
   - The `[DEMO / MOCK OUTPUT]` header at the top of the output.
-  - The `Summary` section containing safe, pre-written text.
+  - The `Summary` section containing pre-written synthetic text.
   - The `Requirements` section listing category-tagged bulleted items (e.g. `[FUNCTIONAL]`, `[NON_FUNCTIONAL]`).
   - The `Acceptance Criteria` section listing criteria bullet points.
 - **Strictly Absent**:
@@ -84,7 +84,7 @@ Verify the following output structure manually after running the demo:
 ## 5. Post-Demo Summary
 
 State the following post-demo status summary:
-- The mock demo successfully displayed the expected safe layout sections.
+- The mock demo displayed the expected layout sections.
 - The output was labeled as mock/demo.
 - The demo did not call the Gemini API or process arbitrary user requirements.
 - Real-mode integration remains blocked.

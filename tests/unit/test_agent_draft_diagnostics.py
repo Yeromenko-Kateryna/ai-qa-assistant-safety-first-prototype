@@ -367,7 +367,7 @@ def test_pydantic_error_categories():
     assert sum3.schema_error_type_counts["missing"] == 1
     assert sum3.schema_error_type_counts["extra_forbidden"] == 1
     assert "ambiguities[0].description" in sum3.invalid_field_paths
-    assert "ambiguities[0].text" in sum3.invalid_field_paths
+    assert "ambiguities[0].<unknown>" in sum3.invalid_field_paths
 
     # 4. extra arbitrary key
     d = get_base_dict()
@@ -387,7 +387,7 @@ def test_pydantic_error_categories():
     assert sum4.failure_phase == "SCHEMA"
     assert "extra_forbidden" in sum4.schema_error_types
     assert sum4.schema_error_type_counts["extra_forbidden"] == 1
-    assert "ambiguities[0].extra_arbitrary_key" in sum4.invalid_field_paths
+    assert "ambiguities[0].<unknown>" in sum4.invalid_field_paths
 
     # 5. id as integer
     d = get_base_dict()
@@ -461,6 +461,58 @@ def test_pydantic_error_categories():
     assert "url" not in serialized
     assert "repr" not in serialized
     assert "e.errors" not in serialized
+
+
+def test_diagnostic_locations_require_declared_fields_and_index_bounds():
+    from app.agent_draft_diagnostics import format_loc
+
+    assert format_loc(("requirements", 7, "description")) == "requirements[7].description"
+    assert (
+        format_loc(("summary", "provenance", "source_segment_ids", 63))
+        == "summary.provenance.source_segment_ids[63]"
+    )
+    for index in (-1, 8, True, 10**32, "0"):
+        assert format_loc(("requirements", index, "description")) == "requirements.<unknown>.<unknown>"
+    assert format_loc(("requirements", 0, "text")) == "requirements[0].<unknown>"
+    assert format_loc(("provenance", "origin")) == "<unknown>.<unknown>"
+
+
+def test_unknown_diagnostic_paths_and_values_are_confidential():
+    import json
+
+    from app.agent_draft_diagnostics import diagnose_agent_draft
+
+    payload = {
+        "summary": {
+            "text": ["OpaqueValueFixture42"],
+            "provenance": {
+                "origin": "EXTRACTED",
+                "transformation": "SUMMARY",
+                "source_segment_ids": ["SEG-001"],
+                "derived_from_ids": [],
+                "rationale": None,
+            },
+            "OpaqueNestedFixture42": True,
+            "description": "OpaqueValueFixture42",
+        },
+        "requirements": [],
+        "OpaqueRootFixture42": True,
+        "provenance": {"origin": "OpaqueValueFixture42"},
+    }
+
+    summary = diagnose_agent_draft(json.dumps(payload))
+    for marker in ("OpaqueRootFixture42", "OpaqueNestedFixture42", "OpaqueValueFixture42"):
+        assert marker not in json.dumps(vars(summary))
+    assert summary.diagnostic_status == "FAILED"
+    assert summary.failure_phase == "SCHEMA"
+    assert summary.safe_error_code == "AGENT_DRAFT_VALIDATION_FAILED"
+    assert summary.provenance_rule_failed is None
+    assert "summary.text" in summary.invalid_field_paths
+    assert summary.invalid_field_paths.count("summary.<unknown>") == 2
+    assert summary.invalid_field_paths.count("<unknown>") == 2
+    assert summary.schema_error_type_counts["extra_forbidden"] == 4
+    assert summary.schema_error_type_counts["string_type"] == 1
+    assert "string" in summary.safe_expected_type_names
 
 
 def test_profile_domain_validators():

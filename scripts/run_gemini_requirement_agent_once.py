@@ -45,10 +45,10 @@ def is_git_status_clean(status_stdout: str) -> bool:
 
 
 def check_env_vars(environ) -> tuple[bool, str]:
-    """Verify that GEMINI_API_KEY and GEMINI_MODEL_NAME are present."""
-    if "GEMINI_API_KEY" not in environ:
+    """Verify that GEMINI_API_KEY and GEMINI_MODEL_NAME are configured."""
+    if not environ.get("GEMINI_API_KEY", "").strip():
         return False, "Error: GEMINI_API_KEY environment variable is not set."
-    if "GEMINI_MODEL_NAME" not in environ:
+    if not environ.get("GEMINI_MODEL_NAME", "").strip():
         return False, "Error: GEMINI_MODEL_NAME environment variable is not set."
     return True, ""
 
@@ -65,7 +65,9 @@ class CountingClientWrapper:
         return self.target_client.generate_content(model_name, prompt)
 
 
-def execute_request(environ, import_genai, client_adapter_class=None) -> dict:
+def execute_request(
+    environ, import_genai, client_adapter_class=None, *, allow_experimental_gemini: bool = False
+) -> dict:
     """Executes the single synthetic Gemini API request using dependency injection.
 
     Returns a dict summary containing safety metadata without secrets/payload text.
@@ -89,10 +91,14 @@ def execute_request(environ, import_genai, client_adapter_class=None) -> dict:
         "diagnostics_included": False,
     }
 
-    # 1. Check environment variables
     summary["api_key_present"] = "GEMINI_API_KEY" in environ
     summary["model_name_present"] = "GEMINI_MODEL_NAME" in environ
 
+    if allow_experimental_gemini is not True:
+        summary["error_code"] = "GEMINI_OPT_IN_REQUIRED"
+        return summary
+
+    # 1. Check environment variables
     env_ok, _ = check_env_vars(environ)
     if not env_ok:
         summary["error_code"] = "AGENT_PROVIDER_FAILED"
@@ -148,7 +154,9 @@ def execute_request(environ, import_genai, client_adapter_class=None) -> dict:
             client = client_adapter_class(api_key=api_key)
         else:
             from app.gemini_sdk_client_adapter import GeminiSdkClientAdapter
-            client = GeminiSdkClientAdapter(api_key=api_key)
+            client = GeminiSdkClientAdapter(
+                api_key=api_key, allow_experimental_gemini=allow_experimental_gemini
+            )
 
         counting_client = CountingClientWrapper(client)
         provider = GeminiRequirementAgentProvider(client=counting_client, model_name=model_name)
@@ -223,10 +231,20 @@ def execute_request(environ, import_genai, client_adapter_class=None) -> dict:
     return summary
 
 
-def main():
+def main(argv=None):
+    import argparse
     import os
     import sys
     import subprocess
+
+    parser = argparse.ArgumentParser(
+        description="Experimental Gemini one-shot for a built-in synthetic fixture.",
+        allow_abbrev=False,
+    )
+    parser.add_argument("--allow-experimental-gemini", action="store_true")
+    args = parser.parse_args(argv)
+    if not args.allow_experimental_gemini:
+        sys.exit("Experimental Gemini execution requires explicit opt-in.")
 
     # Verify git status
     try:
@@ -251,8 +269,9 @@ def main():
         from google import genai
         return genai
 
-    print("Running first real request execution path...")
-    summary = execute_request(os.environ, lazy_import_genai)
+    summary = execute_request(
+        os.environ, lazy_import_genai, allow_experimental_gemini=args.allow_experimental_gemini
+    )
 
     print("\n--- Execution Summary ---")
     print(f"GEMINI_API_KEY present: {summary['api_key_present']}")
@@ -289,6 +308,9 @@ def main():
             print("\nFinal git status: dirty")
     except Exception:
         print("\nError: unable to check git status.")
+
+    if not summary["model_configured"]:
+        sys.exit(1)
 
 
 if __name__ == "__main__":

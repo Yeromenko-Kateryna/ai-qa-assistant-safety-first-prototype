@@ -1,4 +1,9 @@
+import json
 import sys
+from subprocess import CompletedProcess
+
+import pytest
+
 from app.domain_models import StageStatus
 import scripts.run_gemini_requirement_agent_once as runner
 
@@ -24,12 +29,59 @@ def test_is_git_status_clean():
     assert not runner.is_git_status_clean("?? scripts/new_script.py")
 
 
+def fail_if_called(*args, **kwargs):
+    pytest.fail("Preflight reached SDK readiness, construction or request execution")
+
+
+@pytest.mark.parametrize(
+    "authorization",
+    [{}, {"allow_experimental_gemini": False}, {"allow_experimental_gemini": "true"},
+     {"allow_experimental_gemini": 1}],
+    ids=["omitted", "false", "truthy-string", "truthy-int"],
+)
+def test_configured_environment_requires_explicit_opt_in(authorization):
+    environ = {"GEMINI_API_KEY": "test-key", "GEMINI_MODEL_NAME": "test-model"}
+    summary = runner.execute_request(environ, fail_if_called, fail_if_called, **authorization)
+
+    assert summary["api_key_present"] and summary["model_name_present"]
+    assert summary["stage_status"] == "FAILED"
+    assert summary["error_code"] == "GEMINI_OPT_IN_REQUIRED"
+    assert not summary["sdk_readiness"]
+    assert not summary["request_attempted"]
+    assert summary["request_count"] == 0
+    assert not summary["committed_output_exists"]
+
+
+def test_cli_refuses_configured_environment_without_opt_in(monkeypatch, capsys):
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
+    monkeypatch.setenv("GEMINI_MODEL_NAME", "test-model")
+    monkeypatch.setattr(runner, "execute_request", fail_if_called)
+    monkeypatch.setattr("subprocess.run", fail_if_called)
+    monkeypatch.setattr(sys, "argv", ["run_gemini_requirement_agent_once.py"])
+
+    with pytest.raises(SystemExit) as failure:
+        runner.main()
+
+    assert failure.value.code == "Experimental Gemini execution requires explicit opt-in."
+    assert capsys.readouterr() == ("", "")
+
+
+def test_explicit_opt_in_with_blank_configuration_stays_closed():
+    environ = {"GEMINI_API_KEY": "", "GEMINI_MODEL_NAME": " "}
+    summary = runner.execute_request(
+        environ, fail_if_called, fail_if_called, allow_experimental_gemini=True
+    )
+    assert summary["error_code"] == "AGENT_PROVIDER_FAILED"
+    assert summary["request_count"] == 0
+    assert not summary["committed_output_exists"]
+
+
 def test_missing_api_key_blocks_before_request():
     fake_environ = {"GEMINI_MODEL_NAME": "test-model"}
     def fake_import():
         raise AssertionError("import_genai should not be called if environment is incomplete")
 
-    summary = runner.execute_request(fake_environ, fake_import)
+    summary = runner.execute_request(fake_environ, fake_import, allow_experimental_gemini=True)
     assert not summary["api_key_present"]
     assert summary["model_name_present"]
     assert not summary["request_attempted"]
@@ -43,7 +95,7 @@ def test_missing_model_name_blocks_before_request():
     def fake_import():
         raise AssertionError("import_genai should not be called if environment is incomplete")
 
-    summary = runner.execute_request(fake_environ, fake_import)
+    summary = runner.execute_request(fake_environ, fake_import, allow_experimental_gemini=True)
     assert summary["api_key_present"]
     assert not summary["model_name_present"]
     assert not summary["request_attempted"]
@@ -66,7 +118,7 @@ def test_successful_request_attempts_exactly_one_request():
     # Valid requirements JSON structure
     mock_success_json = """{
       "summary": {
-        "text": "Status indicator system.",
+        "text": "Storing and retrieving transaction records.",
         "provenance": {
           "origin": "EXTRACTED",
           "transformation": "SUMMARY",
@@ -78,7 +130,7 @@ def test_successful_request_attempts_exactly_one_request():
       "requirements": [
         {
           "id": "REQ-001",
-          "description": "The system shall display a system status indicator.",
+          "description": "The system shall store transaction records in a secure database.",
           "category": "FUNCTIONAL",
           "provenance": {
             "origin": "EXTRACTED",
@@ -103,9 +155,11 @@ def test_successful_request_attempts_exactly_one_request():
             self.api_key = api_key
 
         request_count = 0
+        seen_prompt = None
 
         def generate_content(self, model_name, prompt):
             FakeClient.request_count += 1
+            FakeClient.seen_prompt = prompt
             return response
 
     FakeClient.request_count = 0
@@ -113,7 +167,7 @@ def test_successful_request_attempts_exactly_one_request():
     def fake_import():
         return object()
 
-    summary = runner.execute_request(fake_environ, fake_import, FakeClient)
+    summary = runner.execute_request(fake_environ, fake_import, FakeClient, allow_experimental_gemini=True)
     assert summary["api_key_present"]
     assert summary["model_name_present"]
     assert summary["sdk_readiness"]
@@ -121,6 +175,12 @@ def test_successful_request_attempts_exactly_one_request():
     assert summary["request_attempted"]
     assert summary["request_count"] == 1
     assert FakeClient.request_count == 1
+    expected_text = (
+        "The system shall store transaction records in a secure database. "
+        "The system must allow authorized users to retrieve stored transaction records."
+    )
+    assert f'"text": {json.dumps(expected_text)}' in FakeClient.seen_prompt
+    assert json.loads(mock_success_json)["requirements"][0]["description"] == expected_text.split(". ")[0] + "."
     assert summary["stage_status"] == "SUCCESS"
     assert summary["error_code"] is None
     assert summary["committed_output_exists"]
@@ -147,7 +207,7 @@ def test_provider_timeout_mapping():
     def fake_import():
         return object()
 
-    summary = runner.execute_request(fake_environ, fake_import, FakeClient)
+    summary = runner.execute_request(fake_environ, fake_import, FakeClient, allow_experimental_gemini=True)
     assert summary["request_attempted"]
     assert summary["request_count"] == 1
     assert summary["stage_status"] == "FAILED"
@@ -171,7 +231,7 @@ def test_provider_empty_response_mapping():
     def fake_import():
         return object()
 
-    summary = runner.execute_request(fake_environ, fake_import, FakeClient)
+    summary = runner.execute_request(fake_environ, fake_import, FakeClient, allow_experimental_gemini=True)
     assert summary["request_attempted"]
     assert summary["request_count"] == 1
     assert summary["stage_status"] == "FAILED"
@@ -195,7 +255,7 @@ def test_provider_malformed_json_response_mapping():
     def fake_import():
         return object()
 
-    summary = runner.execute_request(fake_environ, fake_import, FakeClient)
+    summary = runner.execute_request(fake_environ, fake_import, FakeClient, allow_experimental_gemini=True)
     assert summary["request_attempted"]
     assert summary["request_count"] == 1
     assert summary["stage_status"] == "FAILED"
@@ -220,7 +280,7 @@ def test_provider_validation_failure_mapping():
     def fake_import():
         return object()
 
-    summary = runner.execute_request(fake_environ, fake_import, FakeClient)
+    summary = runner.execute_request(fake_environ, fake_import, FakeClient, allow_experimental_gemini=True)
     assert summary["request_attempted"]
     assert summary["request_count"] == 1
     assert summary["stage_status"] == "FAILED"
@@ -244,7 +304,7 @@ def test_safe_summary_does_not_leak_secrets_or_payloads():
     def fake_import():
         return object()
 
-    summary = runner.execute_request(fake_environ, fake_import, FakeClient)
+    summary = runner.execute_request(fake_environ, fake_import, FakeClient, allow_experimental_gemini=True)
 
     # Format the summary elements as a string representation
     serialized_summary = str(summary)
@@ -280,7 +340,7 @@ def test_pre_request_prompt_failure_does_not_attempt_request(monkeypatch):
     def fake_import():
         return object()
 
-    summary = runner.execute_request(fake_environ, fake_import, FakeClient)
+    summary = runner.execute_request(fake_environ, fake_import, FakeClient, allow_experimental_gemini=True)
     assert not summary["request_attempted"]
     assert summary["request_count"] == 0
     assert FakeClient.request_count == 0
@@ -308,7 +368,7 @@ def test_diag_excluded_empty_provider_response():
     def fake_import():
         return object()
 
-    summary = runner.execute_request(fake_environ, fake_import, FakeClient)
+    summary = runner.execute_request(fake_environ, fake_import, FakeClient, allow_experimental_gemini=True)
     assert summary["error_code"] == "AGENT_PROVIDER_EMPTY_DRAFT"
     assert not summary.get("diagnostics_included", False)
     # Ensure no other draft diagnostic fields are present
@@ -333,7 +393,7 @@ def test_diag_excluded_timeout_provider_exception():
     def fake_import():
         return object()
 
-    summary = runner.execute_request(fake_environ, fake_import, FakeClient)
+    summary = runner.execute_request(fake_environ, fake_import, FakeClient, allow_experimental_gemini=True)
     assert summary["error_code"] == "AGENT_PROVIDER_TIMEOUT"
     assert not summary.get("diagnostics_included", False)
     for key in [
@@ -349,7 +409,7 @@ def test_diag_excluded_missing_model_key_preflight():
     def fake_import():
         return object()
 
-    summary = runner.execute_request(fake_environ, fake_import)
+    summary = runner.execute_request(fake_environ, fake_import, allow_experimental_gemini=True)
     assert summary["error_code"] == "AGENT_PROVIDER_FAILED"
     assert not summary.get("diagnostics_included", False)
     for key in [
@@ -374,7 +434,7 @@ def test_diag_included_malformed_json():
     def fake_import():
         return object()
 
-    summary = runner.execute_request(fake_environ, fake_import, FakeClient)
+    summary = runner.execute_request(fake_environ, fake_import, FakeClient, allow_experimental_gemini=True)
     assert summary["error_code"] == "AGENT_DRAFT_NOT_JSON"
     assert summary.get("diagnostics_included") is True
     assert summary.get("failure_phase") == "PARSE"
@@ -396,7 +456,7 @@ def test_diag_included_root_not_object():
     def fake_import():
         return object()
 
-    summary = runner.execute_request(fake_environ, fake_import, FakeClient)
+    summary = runner.execute_request(fake_environ, fake_import, FakeClient, allow_experimental_gemini=True)
     assert summary["error_code"] == "AGENT_DRAFT_ROOT_NOT_OBJECT"
     assert summary.get("diagnostics_included") is True
     assert summary.get("failure_phase") == "ROOT_TYPE"
@@ -418,7 +478,7 @@ def test_diag_included_missing_top_level_keys():
     def fake_import():
         return object()
 
-    summary = runner.execute_request(fake_environ, fake_import, FakeClient)
+    summary = runner.execute_request(fake_environ, fake_import, FakeClient, allow_experimental_gemini=True)
     assert summary["error_code"] == "AGENT_DRAFT_VALIDATION_FAILED"
     assert summary.get("diagnostics_included") is True
     assert summary.get("failure_phase") == "SCHEMA"
@@ -441,7 +501,7 @@ def test_diag_included_pydantic_schema_failure():
     def fake_import():
         return object()
 
-    summary = runner.execute_request(fake_environ, fake_import, FakeClient)
+    summary = runner.execute_request(fake_environ, fake_import, FakeClient, allow_experimental_gemini=True)
     assert summary["error_code"] == "AGENT_DRAFT_VALIDATION_FAILED"
     assert summary.get("diagnostics_included") is True
     assert summary.get("failure_phase") == "SCHEMA"
@@ -454,6 +514,89 @@ def test_diag_included_pydantic_schema_failure():
     assert "valid dictionary" not in serialized
     assert "ctx" not in serialized
     assert "url" not in serialized
+
+
+def test_unknown_draft_fields_stay_out_of_summary_and_cli_output(monkeypatch, capsys):
+    import app.gemini_sdk_client_adapter as sdk_adapter
+
+    root_marker = "OpaqueRunnerRoot42"
+    nested_marker = "OpaqueRunnerNested42"
+    value_marker = "OpaqueRunnerValue42"
+    draft = json.dumps({
+        "summary": {
+            "text": [value_marker],
+            "provenance": {
+                "origin": "EXTRACTED",
+                "transformation": "SUMMARY",
+                "source_segment_ids": ["SEG-001"],
+                "derived_from_ids": [],
+                "rationale": None,
+            },
+            nested_marker: True,
+        },
+        "requirements": [],
+        root_marker: True,
+    })
+    requests = []
+
+    class FakeSdkClient:
+        @property
+        def models(self):
+            return self
+
+        def generate_content(self, *, model, contents):
+            requests.append(model)
+            return StubResponse(draft)
+
+    real_adapter = sdk_adapter.GeminiSdkClientAdapter
+
+    def adapter_with_fake_client(*, api_key, allow_experimental_gemini):
+        assert allow_experimental_gemini is True
+        return real_adapter(
+            api_key=api_key, client=FakeSdkClient(), allow_experimental_gemini=True
+        )
+
+    execute_request = runner.execute_request
+    summaries = []
+
+    def execute_with_fake_readiness(environ, _import_genai, *, allow_experimental_gemini):
+        assert allow_experimental_gemini is True
+        summary = execute_request(
+            environ, lambda: object(), allow_experimental_gemini=allow_experimental_gemini
+        )
+        summaries.append(summary)
+        return summary
+
+    def clean_git_status(command, **kwargs):
+        assert command == ["git", "status", "--short", "--branch"]
+        return CompletedProcess(command, 0, stdout="## main\n", stderr="")
+
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
+    monkeypatch.setenv("GEMINI_MODEL_NAME", "test-model")
+    monkeypatch.setattr("subprocess.run", clean_git_status)
+    monkeypatch.setattr(sdk_adapter, "GeminiSdkClientAdapter", adapter_with_fake_client)
+    monkeypatch.setattr(runner, "execute_request", execute_with_fake_readiness)
+    runner.main(["--allow-experimental-gemini"])
+
+    captured = capsys.readouterr()
+    summary, = summaries
+    assert requests == ["test-model"]
+    assert summary["request_count"] == 1
+    assert summary["stage_status"] == "FAILED"
+    assert not summary["committed_output_exists"]
+    assert summary["failure_phase"] == "SCHEMA"
+    assert summary["safe_error_code"] == "AGENT_DRAFT_VALIDATION_FAILED"
+    assert summary["schema_error_type_counts"]["extra_forbidden"] == 2
+    assert "summary.<unknown>" in summary["invalid_field_paths"]
+    assert "<unknown>" in summary["invalid_field_paths"]
+    assert "summary.text" in summary["invalid_field_paths"]
+    assert "summary.<unknown>" in captured.out
+    assert "AGENT_DRAFT_VALIDATION_FAILED" in captured.out
+    assert not captured.err
+    for marker in (root_marker, nested_marker, value_marker):
+        assert marker not in json.dumps(summary)
+        assert marker not in captured.out
+        assert marker not in captured.err
 
 
 def test_diag_included_semantic_dependency_failure():
@@ -513,7 +656,7 @@ def test_diag_included_semantic_dependency_failure():
     def fake_import():
         return object()
 
-    summary = runner.execute_request(fake_environ, fake_import, FakeClient)
+    summary = runner.execute_request(fake_environ, fake_import, FakeClient, allow_experimental_gemini=True)
     assert summary["error_code"] == "AGENT_DRAFT_VALIDATION_FAILED"
     assert summary.get("diagnostics_included") is True
     assert summary.get("failure_phase") == "SEMANTIC"
@@ -539,7 +682,7 @@ def test_diag_included_unsafe_key_precedence():
     def fake_import():
         return object()
 
-    summary = runner.execute_request(fake_environ, fake_import, FakeClient)
+    summary = runner.execute_request(fake_environ, fake_import, FakeClient, allow_experimental_gemini=True)
     assert summary["error_code"] == "AGENT_DRAFT_VALIDATION_FAILED"
     assert summary.get("diagnostics_included") is True
     assert summary.get("failure_phase") == "UNSAFE"
@@ -665,7 +808,7 @@ def test_runner_second_synthetic_fixture():
     def fake_import():
         pass
 
-    summary = runner.execute_request(fake_environ, fake_import, client_adapter_class=MockAdapter)
+    summary = runner.execute_request(fake_environ, fake_import, client_adapter_class=MockAdapter, allow_experimental_gemini=True)
 
     # 1. Verify runner execution succeeded with dummy response
     assert summary["stage_status"] == "SUCCESS"
@@ -752,7 +895,7 @@ def test_runner_safe_aggregate_counts_populated():
     def fake_import():
         pass
 
-    summary = runner.execute_request(fake_environ, fake_import, client_adapter_class=MockAdapter)
+    summary = runner.execute_request(fake_environ, fake_import, client_adapter_class=MockAdapter, allow_experimental_gemini=True)
 
     assert summary["stage_status"] == "SUCCESS"
     assert summary["committed_output_exists"] is True
